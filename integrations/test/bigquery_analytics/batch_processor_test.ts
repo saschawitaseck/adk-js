@@ -1033,6 +1033,28 @@ describe('BatchProcessor exactly-once delivery', () => {
     },
   );
 
+  it.each([GRPC_CODE.RESOURCE_EXHAUSTED, GRPC_CODE.ABORTED])(
+    'keeps the committed stream when in-band code %i exhausts retries',
+    async (code) => {
+      const createStream = vi.fn(() => Promise.resolve(REPLACEMENT));
+      const {appender, calls} = fakeAppender((_call, index) =>
+        index <= 2 ? inBand(code, 'transient') : ok,
+      );
+      const processor = started(
+        committedProcessor(appender, {createStream, maxRetries: 1}),
+      );
+      processor.append(row('e0'));
+      await processor.flush();
+      processor.append(row('e1'));
+      await processor.flush();
+      expect(calls.map((c) => c.offset)).toEqual([0, 0, 0]);
+      expect(calls.every((c) => c.writeStream === STREAM)).toBe(true);
+      expect(createStream).not.toHaveBeenCalled();
+      expect(nonZero(processor.getDropStats())).toEqual({retry_exhausted: 1});
+      await processor.close();
+    },
+  );
+
   it('poisons and rotates the stream when raised ABORTED exhausts retries', async () => {
     const createStream = vi.fn(() => Promise.resolve(REPLACEMENT));
     const {appender, calls} = fakeAppender((_call, index) =>

@@ -115,6 +115,8 @@ Register the plugin before plugins that answer or re-raise tool callbacks, such 
 | `TOOLBOX` tool origin                                                           | Toolbox tools are reported as `LOCAL`                       | Core cannot yet tell which tools a `ToolboxToolset` loaded ([#1250](https://github.com/google/adk-js/pull/1250)).        |
 | An unacknowledged append on the default stream counts as written                | Retried, then counted as `retry_exhausted`                  | Rows carry `event_id`, so a retry can be deduplicated.                                                                   |
 | `ValueError` on invalid config                                                  | `RangeError`                                                |                                                                                                                          |
+| An in-band `RESOURCE_EXHAUSTED` response is not retried                         | Retried, then counted as `retry_exhausted`                  | In-band `RESOURCE_EXHAUSTED` is treated as transient, like the other retryable codes.                                    |
+| A raised `DEADLINE_EXCEEDED` error is not retried                               | Retried, then counted as `retry_exhausted`                  | Raised and in-band errors share one set of retryable codes. The outcome is unknown, so a retry can write a duplicate row; rows carry `event_id` for deduplication. |
 
 ## Related guides
 

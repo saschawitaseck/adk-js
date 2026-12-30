@@ -79,38 +79,45 @@ describe('BatchProcessor over the managedwriter SDK', () => {
   ])(
     'retries an in-band code %i over the SDK, then writes the batch',
     async (code) => {
-      const {processor, requests} = sdkProcessor({
+      const {processor, requests, connections} = sdkProcessor({
         firstError: {code, message: 'transient error'},
       });
       processor.append(row('e1'));
       await processor.flush();
       expect(requests).toHaveLength(2);
+      // An in-band rejection leaves the connection open for the retry.
+      expect(connections).toHaveLength(1);
       expect(nonZero(processor.getDropStats())).toEqual({});
       await processor.shutdown();
     },
   );
 
-  it('retries an in-band DEADLINE_EXCEEDED at the same offset without desyncing the committed stream', async () => {
-    const {processor, requests} = sdkProcessor({
-      firstError: {
-        code: GRPC_CODE.DEADLINE_EXCEEDED,
-        message: 'transient deadline',
-      },
-      exactlyOnceDelivery: true,
-    });
-    processor.append(row('e1'));
-    await processor.flush();
-    processor.append(row('e2'));
-    await processor.flush();
-    expect(requests.map((request) => Number(request.offset?.value))).toEqual([
-      0, 0, 1,
-    ]);
-    expect(requests.every((request) => request.writeStream === COMMITTED)).toBe(
-      true,
-    );
-    expect(nonZero(processor.getDropStats())).toEqual({});
-    await processor.shutdown();
-  });
+  it.each([
+    GRPC_CODE.DEADLINE_EXCEEDED,
+    GRPC_CODE.RESOURCE_EXHAUSTED,
+    GRPC_CODE.ABORTED,
+  ])(
+    'retries an in-band code %i at the same offset without desyncing the committed stream',
+    async (code) => {
+      const {processor, requests, connections} = sdkProcessor({
+        firstError: {code, message: 'transient error'},
+        exactlyOnceDelivery: true,
+      });
+      processor.append(row('e1'));
+      await processor.flush();
+      processor.append(row('e2'));
+      await processor.flush();
+      expect(requests.map((request) => Number(request.offset?.value))).toEqual([
+        0, 0, 1,
+      ]);
+      expect(
+        requests.every((request) => request.writeStream === COMMITTED),
+      ).toBe(true);
+      expect(connections).toHaveLength(1);
+      expect(nonZero(processor.getDropStats())).toEqual({});
+      await processor.shutdown();
+    },
+  );
 
   it('drops an in-band CANCELLED the SDK raises as non-retryable', async () => {
     const {processor, requests} = sdkProcessor({
