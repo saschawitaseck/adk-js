@@ -570,6 +570,143 @@ describe('BatchProcessor row serialization', () => {
     await processor.close();
   });
 
+  it('replaces lone surrogates in nested keys and keeps an own __proto__ key', async () => {
+    const {appender, calls} = fakeAppender();
+    const processor = defaultProcessor(appender);
+    processor.start();
+    processor.append({
+      ...row('e0'),
+      content: {a: [{'k\ud83d': 1, deeper: {'\udc00k': [{'\udbff': 2}]}}]},
+      attributes: JSON.parse(
+        '{"__proto__":{"x":1},"k\\ud83d":2}',
+      ) as EventRow['attributes'],
+    });
+    await processor.flush();
+
+    const [encoded] = calls[0]?.rows ?? [];
+    expect(encoded?.content).toBe(
+      '{"a":[{"k\ufffd":1,"deeper":{"\ufffdk":[{"\ufffd":2}]}}]}',
+    );
+    expect(encoded?.attributes).toBe('{"__proto__":{"x":1},"k\ufffd":2}');
+    await processor.close();
+  });
+
+  it('replaces lone surrogates in the string form of an unencodable JSON value', async () => {
+    const {appender, calls} = fakeAppender();
+    const processor = defaultProcessor(appender);
+    processor.start();
+    const unencodable = {
+      big: 1n,
+      toString: () => 'bad\ud800',
+    };
+    processor.append({
+      ...row('e0'),
+      // A BigInt reaches the encoder only past the row types.
+      content: unencodable as unknown as EventRow['content'],
+    });
+    await processor.flush();
+
+    expect(calls[0]?.rows[0]?.content).toBe('"bad\ufffd"');
+    await processor.close();
+  });
+
+  it('keeps clean JSON text and literal surrogate escapes as JSON.stringify writes them', async () => {
+    const {appender, calls} = fakeAppender();
+    const processor = defaultProcessor(appender);
+    processor.start();
+    const content = {
+      text: 'literal \\ud83d escape',
+      nested: [{emoji: '😀', pair: '\ud800\udc00'}],
+      date: new Date(0),
+    };
+    processor.append({
+      ...row('e0'),
+      content: content as unknown as EventRow['content'],
+    });
+    await processor.flush();
+
+    expect(calls[0]?.rows[0]?.content).toBe(JSON.stringify(content));
+    await processor.close();
+  });
+
+  it('serializes deeply nested clean JSON instead of falling back to its string form', async () => {
+    const {appender, calls} = fakeAppender();
+    const processor = defaultProcessor(appender);
+    processor.start();
+    let deep: unknown = 'leaf';
+    for (let index = 0; index < 2500; index += 1) {
+      deep = [deep];
+    }
+    processor.append({
+      ...row('e0'),
+      content: deep as EventRow['content'],
+    });
+    await processor.flush();
+
+    expect(calls[0]?.rows[0]?.content).toBe(JSON.stringify(deep));
+    await processor.close();
+  });
+
+  it('replaces lone surrogates in STRING columns, including short values', async () => {
+    const {appender, calls} = fakeAppender();
+    const processor = defaultProcessor(appender);
+    processor.start();
+    processor.append({
+      ...row('e0'),
+      user_id: 'u\ud83d',
+      error_message: `${'e'.repeat(40)}\ude00`,
+      agent: 'agent 😀',
+      content_parts: [
+        {
+          mime_type: 'text/plain',
+          uri: null,
+          object_ref: null,
+          text: 'hi\ud83d',
+          part_index: 0,
+          part_attributes: '{"k":"\udc00"}',
+          storage_mode: 'INLINE',
+        },
+      ],
+    });
+    await processor.flush();
+
+    const [encoded] = calls[0]?.rows ?? [];
+    expect(encoded?.user_id).toBe('u\ufffd');
+    expect(encoded?.error_message).toBe(`${'e'.repeat(40)}\ufffd`);
+    expect(encoded?.agent).toBe('agent 😀');
+    const [part] = encoded?.content_parts as Array<Record<string, unknown>>;
+    expect(part?.text).toBe('hi\ufffd');
+    expect(part?.part_attributes).toBe('{"k":"\ufffd"}');
+    await processor.close();
+  });
+
+  it('replaces lone surrogates when a STRING column holds a non-string value', async () => {
+    const {appender, calls} = fakeAppender();
+    const processor = defaultProcessor(appender);
+    processor.start();
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    circular.toString = () => 'cycle\udc00';
+    processor.append({
+      ...row('e0'),
+      // Non-string values reach STRING columns only past the row types.
+      user_id: ['a\ud800'] as unknown as string,
+      error_message: circular as unknown as string,
+      agent: {
+        toJSON: () => undefined,
+        toString: () => 'agent\ud800',
+      } as unknown as string,
+    });
+    await processor.flush();
+
+    const [encoded] = calls[0]?.rows ?? [];
+    // JSON.stringify escapes the lone surrogate, so the text is well-formed.
+    expect(encoded?.user_id).toBe('["a\\ud800"]');
+    expect(encoded?.error_message).toBe('cycle\ufffd');
+    expect(encoded?.agent).toBe('agent\ufffd');
+    await processor.close();
+  });
+
   it('omits columns the row leaves undefined, such as projected-out payload columns', async () => {
     const {appender, calls} = fakeAppender();
     const processor = defaultProcessor(appender);

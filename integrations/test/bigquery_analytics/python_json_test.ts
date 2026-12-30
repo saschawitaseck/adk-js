@@ -104,4 +104,19 @@ describe('pythonJsonLoads and pythonJsonDumps', () => {
       String.raw`{"\ufffd": ["\ufffd", "\ud83d\ude00"]}`,
     );
   });
+
+  it.each([
+    ['\ud800', String.raw`"\ufffd"`],
+    ['\udbff', String.raw`"\ufffd"`],
+    ['\udc00', String.raw`"\ufffd"`],
+    ['\udfff', String.raw`"\ufffd"`],
+    ['\ud800\udc00', String.raw`"\ud800\udc00"`],
+    ['\udbff\udfff', String.raw`"\udbff\udfff"`],
+    ['\ud7ff\ue000', String.raw`"\ud7ff\ue000"`],
+  ])('serializes the surrogate boundary %j as %s', (input, expected) => {
+    expect(pythonJsonDumps(input)).toBe(expected);
+    expect(pythonJsonDumps({[input]: input})).toBe(
+      `{${expected}: ${expected}}`,
+    );
+  });
 });

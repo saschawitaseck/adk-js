@@ -154,11 +154,23 @@ function sanitizeJsonKeys(
   return changed ? out : value;
 }
 
+/**
+ * Matches the `\ud800`-`\udfff` escape that `JSON.stringify` writes for an
+ * unpaired surrogate. A literal backslash followed by `ud800` also matches,
+ * which only skips the fast path.
+ */
+const LONE_SURROGATE_ESCAPE = /\\ud[89a-f][0-9a-f]{2}/;
+
 /** JSON text for `value`; a JSON string of `String(value)` when unencodable. */
 function stringifyOrString(value: unknown): string {
   try {
     // JSON.stringify returns undefined for undefined, functions and symbols
     // despite its typing.
+    // Clean values, the common case, take a single native serialization.
+    const fast = JSON.stringify(value) as string | undefined;
+    if (fast !== undefined && !LONE_SURROGATE_ESCAPE.test(fast)) {
+      return fast;
+    }
     const text = JSON.stringify(
       sanitizeJsonKeys(value),
       (_key, entry: unknown) =>
@@ -195,8 +207,10 @@ function encodeScalar(value: unknown): EncodedValue {
   if (value === null || value === undefined) {
     return null;
   }
+  if (typeof value === 'string') {
+    return replaceLoneSurrogates(value);
+  }
   if (
-    typeof value === 'string' ||
     typeof value === 'number' ||
     typeof value === 'boolean' ||
     value instanceof Date
@@ -204,9 +218,11 @@ function encodeScalar(value: unknown): EncodedValue {
     return value;
   }
   try {
-    return (JSON.stringify(value) as string | undefined) ?? String(value);
+    return replaceLoneSurrogates(
+      (JSON.stringify(value) as string | undefined) ?? String(value),
+    );
   } catch {
-    return String(value);
+    return replaceLoneSurrogates(String(value));
   }
 }
 

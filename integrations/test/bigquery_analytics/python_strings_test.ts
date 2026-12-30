@@ -10,6 +10,7 @@ import {
   exceedsCodePoints,
   lastCodePoints,
   parseQueryPairs,
+  replaceLoneSurrogates,
   sliceCodePoints,
   urlSplit,
   urlUnsplit,
@@ -63,5 +64,28 @@ describe('code point helpers', () => {
     expect(sliceCodePoints('😀😀a', 1)).toBe('😀');
     expect(lastCodePoints('a😀😀', 1)).toBe('😀');
     expect(lastCodePoints('a😀', 5)).toBe('a😀');
+  });
+});
+
+describe('replaceLoneSurrogates', () => {
+  it.each([
+    ['\ud800', '\ufffd'],
+    ['\udbff', '\ufffd'],
+    ['\udc00', '\ufffd'],
+    ['\udfff', '\ufffd'],
+    ['a\ud800b\udfffc', 'a\ufffdb\ufffdc'],
+    ['\ud800\udc00', '\ud800\udc00'],
+    ['\udbff\udfff', '\udbff\udfff'],
+    ['\ud7ff\ue000', '\ud7ff\ue000'],
+    ['\ud800\ud800\udc00', '\ufffd\ud800\udc00'],
+    ['\udc00\ud800', '\ufffd\ufffd'],
+    ['😀', '😀'],
+  ])('maps %j to %j', (input, expected) => {
+    expect(replaceLoneSurrogates(input)).toBe(expected);
+  });
+
+  it('returns a well-formed string unchanged', () => {
+    const text = 'plain 😀 text';
+    expect(replaceLoneSurrogates(text)).toBe(text);
   });
 });
